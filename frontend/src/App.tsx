@@ -7,6 +7,7 @@ import Dashboard from './pages/Dashboard'
 import Vehicles from './pages/Vehicles'
 import Drivers from './pages/Drivers'
 import Dispatch from './pages/Dispatch'
+import Requests from './pages/Requests'
 import Expenses from './pages/Expenses'
 import Fueling from './pages/Fueling'
 
@@ -36,6 +37,7 @@ function App() {
           <Route path="vehicles" element={<Vehicles />} />
           <Route path="drivers" element={<Drivers />} />
           <Route path="dispatch" element={<Dispatch />} />
+          <Route path="requests" element={<Requests />} />
           <Route path="expenses" element={<Expenses />} />
           <Route path="fueling" element={<Fueling />} />
         </Route>

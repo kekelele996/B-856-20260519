@@ -319,6 +319,117 @@ try {
             }
             break;
             
+        case '/requests':
+            $payload = verifyToken();
+            if ($method === 'GET') {
+                $db = getDB();
+                $stmt = $db->query("SELECT r.*, u.name as applicant_name FROM vehicle_request r LEFT JOIN users u ON r.applicant_id = u.id ORDER BY r.created_at DESC");
+                response(200, 'success', $stmt->fetchAll());
+            } elseif ($method === 'POST') {
+                $requiredFields = ['use_date', 'use_time_start', 'use_time_end', 'destination', 'purpose', 'passenger_count'];
+                foreach ($requiredFields as $field) {
+                    if (empty($input[$field])) {
+                        response(422, "字段 {$field} 不能为空", null, 'VALIDATION_ERROR');
+                    }
+                }
+
+                $request_no = 'RQ' . date('YmdHis') . str_pad(rand(0, 99), 2, '0', STR_PAD_LEFT);
+                $stmt = getDB()->prepare("INSERT INTO vehicle_request (request_no, applicant_id, use_date, use_time_start, use_time_end, destination, purpose, passenger_count, need_driver, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')");
+                $stmt->execute([
+                    $request_no,
+                    $payload['id'],
+                    $input['use_date'],
+                    $input['use_time_start'],
+                    $input['use_time_end'],
+                    $input['destination'],
+                    $input['purpose'],
+                    (int)$input['passenger_count'],
+                    isset($input['need_driver']) ? (int)$input['need_driver'] : 1,
+                ]);
+                response(200, '申请提交成功', ['id' => (int)getDB()->lastInsertId()]);
+            }
+            break;
+
+        case preg_match('#^/requests/(\d+)/approve$#', $uri, $matches) ? true : false:
+            $payload = verifyToken();
+            if ($method === 'PUT') {
+                if (!checkPermission($payload['role'], 'dispatcher')) {
+                    response(403, '权限不足', null, 'FORBIDDEN');
+                }
+                $id = (int)$matches[1];
+                $stmt = getDB()->prepare("UPDATE vehicle_request SET status = 'approved', approver_id = ?, approve_remark = ? WHERE id = ?");
+                $stmt->execute([$payload['id'], $input['approve_remark'] ?? '', $id]);
+                response(200, '审批通过');
+            }
+            break;
+
+        case preg_match('#^/requests/(\d+)/reject$#', $uri, $matches) ? true : false:
+            $payload = verifyToken();
+            if ($method === 'PUT') {
+                if (!checkPermission($payload['role'], 'dispatcher')) {
+                    response(403, '权限不足', null, 'FORBIDDEN');
+                }
+                $id = (int)$matches[1];
+                $stmt = getDB()->prepare("UPDATE vehicle_request SET status = 'rejected', approver_id = ?, approve_remark = ? WHERE id = ?");
+                $stmt->execute([$payload['id'], $input['approve_remark'] ?? '', $id]);
+                response(200, '已拒绝');
+            }
+            break;
+
+        case preg_match('#^/requests/(\d+)/convert$#', $uri, $matches) ? true : false:
+            $payload = verifyToken();
+            if ($method === 'POST') {
+                if (!checkPermission($payload['role'], 'dispatcher')) {
+                    response(403, '权限不足', null, 'FORBIDDEN');
+                }
+                $id = (int)$matches[1];
+                $db = getDB();
+                $stmt = $db->prepare("SELECT * FROM vehicle_request WHERE id = ?");
+                $stmt->execute([$id]);
+                $request = $stmt->fetch();
+                if (!$request) {
+                    response(404, '申请单不存在', null, 'NOT_FOUND');
+                }
+                if ($request['status'] !== 'approved') {
+                    response(422, '仅已通过的申请单可转为调度单', null, 'VALIDATION_ERROR');
+                }
+
+                $vehicle_id = $input['vehicle_id'] ?? 0;
+                $driver_id = $input['driver_id'] ?? 0;
+                if (empty($vehicle_id)) {
+                    response(422, '请选择车辆', null, 'VALIDATION_ERROR');
+                }
+
+                $dispatch_no = 'DP' . date('YmdHis') . str_pad(rand(0, 99), 2, '0', STR_PAD_LEFT);
+                $stmt = $db->prepare("INSERT INTO vehicle_dispatch (dispatch_no, vehicle_id, driver_id, use_date, use_time_start, use_time_end, destination, purpose) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+                $stmt->execute([$dispatch_no, (int)$vehicle_id, (int)$driver_id, $request['use_date'], $request['use_time_start'], $request['use_time_end'], $request['destination'], $request['purpose']]);
+
+                $stmt = $db->prepare("UPDATE vehicle_request SET status = 'completed', assigned_vehicle_id = ?, assigned_driver_id = ? WHERE id = ?");
+                $stmt->execute([(int)$vehicle_id, (int)$driver_id, $id]);
+
+                response(200, '转换成功', ['id' => (int)$db->lastInsertId(), 'dispatch_no' => $dispatch_no]);
+            }
+            break;
+
+        case preg_match('#^/requests/(\d+)$#', $uri, $matches) ? true : false:
+            $payload = verifyToken();
+            if ($method === 'GET') {
+                $id = (int)$matches[1];
+                $stmt = getDB()->prepare("SELECT r.*, u.name as applicant_name FROM vehicle_request r LEFT JOIN users u ON r.applicant_id = u.id WHERE r.id = ?");
+                $stmt->execute([$id]);
+                $record = $stmt->fetch();
+                if (!$record) {
+                    response(404, '申请单不存在', null, 'NOT_FOUND');
+                }
+                response(200, 'success', $record);
+            } elseif ($method === 'DELETE') {
+                $id = (int)$matches[1];
+                $stmt = getDB()->prepare("DELETE FROM vehicle_request WHERE id = ? AND status = 'pending'");
+                $stmt->execute([$id]);
+                response(200, '已删除');
+            }
+            break;
+
         case '/health':
             response(200, 'OK', ['status' => 'healthy', 'time' => date('Y-m-d H:i:s')]);
             break;
