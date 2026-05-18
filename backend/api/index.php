@@ -112,6 +112,104 @@ if (!in_array($uri, $publicRoutes) && strpos($uri, '/auth') !== 0) {
 }
 
 try {
+    if (preg_match('#^/vehicle-requests/(\d+)/approve$#', $uri, $matches)) {
+        $payload = verifyToken();
+        if (!checkPermission($payload['role'], 'dispatcher')) {
+            response(403, '权限不足', null, 'FORBIDDEN');
+        }
+        
+        if ($method === 'PUT') {
+            $requestId = (int)$matches[1];
+            $status = $input['status'] ?? '';
+            
+            if (!in_array($status, ['approved', 'rejected'])) {
+                response(422, '无效的审批状态', null, 'VALIDATION_ERROR');
+            }
+            
+            $db = getDB();
+            $stmt = $db->prepare("SELECT * FROM vehicle_request WHERE id = ?");
+            $stmt->execute([$requestId]);
+            $request = $stmt->fetch();
+            
+            if (!$request) {
+                response(404, '申请不存在', null, 'NOT_FOUND');
+            }
+            
+            if ($request['status'] !== 'pending') {
+                response(400, '该申请已处理，无法重复审批', null, 'INVALID_STATUS');
+            }
+            
+            $stmt = $db->prepare("UPDATE vehicle_request 
+                SET status = ?, approver_id = ?, approve_remark = ?, updated_at = NOW() 
+                WHERE id = ?");
+            
+            $stmt->execute([
+                $status,
+                (int)$payload['id'],
+                $input['approve_remark'] ?? '',
+                $requestId
+            ]);
+            
+            response(200, $status === 'approved' ? '已批准' : '已拒绝');
+        }
+    } elseif (preg_match('#^/vehicle-requests/(\d+)/convert-to-dispatch$#', $uri, $matches)) {
+        $payload = verifyToken();
+        if (!checkPermission($payload['role'], 'dispatcher')) {
+            response(403, '权限不足', null, 'FORBIDDEN');
+        }
+        
+        if ($method === 'POST') {
+            $requestId = (int)$matches[1];
+            $db = getDB();
+            
+            $stmt = $db->prepare("SELECT * FROM vehicle_request WHERE id = ?");
+            $stmt->execute([$requestId]);
+            $request = $stmt->fetch();
+            
+            if (!$request) {
+                response(404, '申请不存在', null, 'NOT_FOUND');
+            }
+            
+            if ($request['status'] !== 'approved') {
+                response(400, '只有已批准的申请才能转为调度单', null, 'INVALID_STATUS');
+            }
+            
+            $vehicle_id = (int)($input['vehicle_id'] ?? $request['assigned_vehicle_id'] ?? 0);
+            $driver_id = (int)($input['driver_id'] ?? $request['assigned_driver_id'] ?? 0);
+            
+            if (empty($vehicle_id)) {
+                response(422, '请选择车辆', null, 'VALIDATION_ERROR');
+            }
+            
+            $dispatch_no = 'DP' . date('YmdHis') . str_pad(rand(0, 99), 2, '0', STR_PAD_LEFT);
+            
+            $stmt = $db->prepare("INSERT INTO vehicle_dispatch 
+                (dispatch_no, vehicle_id, driver_id, use_date, use_time_start, use_time_end, 
+                 destination, department_id, user_id, purpose, status) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'in_progress')");
+            
+            $stmt->execute([
+                $dispatch_no,
+                $vehicle_id,
+                $driver_id,
+                $request['use_date'],
+                $request['use_time_start'],
+                $request['use_time_end'],
+                $request['destination'],
+                (int)$request['department_id'],
+                (int)$request['applicant_id'],
+                $request['purpose']
+            ]);
+            
+            $dispatchId = (int)$db->lastInsertId();
+            
+            $stmt = $db->prepare("UPDATE vehicle_request SET status = 'completed', updated_at = NOW() WHERE id = ?");
+            $stmt->execute([$requestId]);
+            
+            response(200, '已转为调度单', ['dispatch_id' => $dispatchId, 'dispatch_no' => $dispatch_no]);
+        }
+    }
+    
     switch ($uri) {
         case '/auth/login':
             if ($method === 'POST') {
@@ -316,6 +414,73 @@ try {
                 $maintenance_no = 'MT' . date('YmdHis') . str_pad(rand(0, 99), 2, '0', STR_PAD_LEFT);
                 $stmt->execute([$maintenance_no, (int)$input['vehicle_id'], $input['maintenance_date'] ?? date('Y-m-d'), $input['maintenance_type'], $input['maintenance_item'], $input['repair_shop'] ?? '', (float)($input['labor_cost'] ?? 0), (float)($input['parts_cost'] ?? 0), (float)$input['total_cost'], (float)($input['mileage'] ?? 0), (int)($input['driver_id'] ?? 0), $input['remark'] ?? '', $input['status'] ?? 'pending']);
                 response(200, '创建成功', ['id' => (int)getDB()->lastInsertId()]);
+            }
+            break;
+            
+        case '/vehicle-requests':
+            $payload = verifyToken();
+            if ($method === 'GET') {
+                $db = getDB();
+                $role = $payload['role'];
+                $userId = (int)$payload['id'];
+                
+                $sql = "SELECT r.*, u.name as applicant_name, d.name as department_name, 
+                               a.name as approver_name, v.plate_number, dr.name as driver_name
+                        FROM vehicle_request r 
+                        LEFT JOIN users u ON r.applicant_id = u.id
+                        LEFT JOIN department d ON r.department_id = d.id
+                        LEFT JOIN users a ON r.approver_id = a.id
+                        LEFT JOIN vehicle v ON r.assigned_vehicle_id = v.id
+                        LEFT JOIN driver dr ON r.assigned_driver_id = dr.id";
+                
+                if ($role === 'employee') {
+                    $sql .= " WHERE r.applicant_id = ?";
+                    $stmt = $db->prepare($sql);
+                    $stmt->execute([$userId]);
+                } else {
+                    $stmt = $db->query($sql);
+                }
+                
+                $requests = $stmt->fetchAll();
+                response(200, 'success', $requests);
+            } elseif ($method === 'POST') {
+                $requiredFields = ['use_date', 'use_time_start', 'use_time_end', 'destination', 'purpose'];
+                foreach ($requiredFields as $field) {
+                    if (empty($input[$field])) {
+                        response(422, "字段 {$field} 不能为空", null, 'VALIDATION_ERROR');
+                    }
+                }
+                
+                $db = getDB();
+                $request_no = 'RQ' . date('YmdHis') . str_pad(rand(0, 99), 2, '0', STR_PAD_LEFT);
+                
+                $stmt = $db->prepare("INSERT INTO vehicle_request 
+                    (request_no, applicant_id, department_id, use_date, use_time_start, use_time_end, 
+                     destination, purpose, passenger_count, need_driver, status) 
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')");
+                
+                $stmt->execute([
+                    $request_no,
+                    (int)$payload['id'],
+                    (int)($input['department_id'] ?? 0),
+                    $input['use_date'],
+                    $input['use_time_start'],
+                    $input['use_time_end'],
+                    $input['destination'],
+                    $input['purpose'],
+                    (int)($input['passenger_count'] ?? 1),
+                    (int)($input['need_driver'] ?? 1)
+                ]);
+                
+                response(200, '申请提交成功', ['id' => (int)$db->lastInsertId(), 'request_no' => $request_no]);
+            }
+            break;
+            
+        case '/departments':
+            $payload = verifyToken();
+            if ($method === 'GET') {
+                $stmt = getDB()->query("SELECT * FROM department WHERE status = 1");
+                response(200, 'success', $stmt->fetchAll());
             }
             break;
             

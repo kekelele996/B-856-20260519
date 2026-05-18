@@ -4,6 +4,7 @@ import clsx from 'clsx'
 
 const navItems = [
   { path: '/dashboard', label: '仪表盘', icon: '📊' },
+  { path: '/vehicle-requests', label: '用车申请', icon: '📝' },
   { path: '/vehicles', label: '车辆管理', icon: '🚗' },
   { path: '/drivers', label: '司机管理', icon: '👨‍✈️' },
   { path: '/dispatch', label: '调度管理', icon: '📅' },
