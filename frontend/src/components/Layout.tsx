@@ -7,6 +7,7 @@ const navItems = [
   { path: '/vehicles', label: '车辆管理', icon: '🚗' },
   { path: '/drivers', label: '司机管理', icon: '👨‍✈️' },
   { path: '/dispatch', label: '调度管理', icon: '📅' },
+  { path: '/vehicle-request', label: '用车申请', icon: '📝' },
   { path: '/expenses', label: '费用管理', icon: '💰' },
   { path: '/fueling', label: '加油记录', icon: '⛽' },
 ]

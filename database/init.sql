@@ -126,6 +126,7 @@ CREATE TABLE `vehicle_dispatch` (
     `mileage_start` DECIMAL(10,2) DEFAULT 0,
     `mileage_end` DECIMAL(10,2) DEFAULT 0,
     `purpose` TEXT,
+    `source_request_id` INT,
     `status` ENUM('in_progress', 'completed', 'cancelled') DEFAULT 'in_progress',
     `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
