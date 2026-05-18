@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import apiClient from '../api/client'
 import DataTable from '../components/DataTable'
@@ -31,6 +32,7 @@ export default function Dispatch() {
   const [drivers, setDrivers] = useState<Driver[]>([])
   const [loading, setLoading] = useState(true)
   const [modalOpen, setModalOpen] = useState(false)
+  const [searchParams] = useSearchParams()
   const [form, setForm] = useState({
     vehicle_id: '',
     driver_id: '',
@@ -43,6 +45,23 @@ export default function Dispatch() {
   useEffect(() => {
     fetchData()
   }, [])
+
+  useEffect(() => {
+    const destination = searchParams.get('destination')
+    const purpose = searchParams.get('purpose')
+    const use_date = searchParams.get('use_date')
+    const use_time_start = searchParams.get('use_time_start')
+    if (destination || purpose || use_date || use_time_start) {
+      setForm((prev) => ({
+        ...prev,
+        destination: destination || prev.destination,
+        purpose: purpose || prev.purpose,
+        use_date: use_date || prev.use_date,
+        use_time_start: use_time_start || prev.use_time_start,
+      }))
+      setModalOpen(true)
+    }
+  }, [searchParams])
 
   const fetchData = async () => {
     try {
